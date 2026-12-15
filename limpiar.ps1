@@ -1730,22 +1730,24 @@ $appsNoAplican = @()   # winget las lista pero no las puede actualizar (version 
 # - App Installer: actualizarlo cierra el propio winget a mitad de camino
 # - Edge: winget falla siempre ("install technology is different"); Edge Update lo mantiene al dia
 # - Spotify: su instalador se niega a correr como administrador (codigo -1978335146); se actualiza sola
+# - Epic Games Launcher: el nuevo se instala por usuario, trae su actualizador y numera distinto (0.135.0); winget
+#   ofrece el instalador clasico (1.3.210.0) como si fuera mas nuevo y falla con -1978335189 (15/12/2026)
 $appsAutoactualizables = @{
     # Solo el como o el porque: el resumen ya las muestra bajo "Se actualizan solas" (el 03/12/2026 salia
     # "Se actualizan solas" y debajo "motivo: se actualiza sola (...)")
-    'Microsoft.AppInstaller' = 'desde la Microsoft Store'
-    'Microsoft.Edge'         = 'con Edge Update'
-    'Spotify.Spotify'        = 'su instalador no funciona como administrador'
+    'Microsoft.AppInstaller'      = 'desde la Microsoft Store'
+    'Microsoft.Edge'              = 'con Edge Update'
+    'Spotify.Spotify'             = 'su instalador no funciona como administrador'
+    'EpicGames.EpicGamesLauncher' = 'con su propio actualizador'
 }
 # Apps cuyo instalador se cancela si estan abiertas, y que el script nunca cierra (puede haber archivos sin
 # guardar). Id de winget -> proceso. Caso real del 26/11/2026: VS Code abierto, el instalador vio "Visual
 # Studio Code esta ejecutandose", cancelo solo y winget devolvio -1978335226 con la ruta de su log como motivo.
-# Epic y ShareX: el 27/11/2026, en otro equipo, fallaron con los codigos de "fallo el instalador" (-1978335159,
-# -1978335226) y "desinstalacion cancelada" (1602); los dos arrancan con Windows. Epic Online Services se
+# Epic Online Services y ShareX: el 27/11/2026, en otro equipo, Epic y ShareX fallaron con los codigos de
+# "fallo el instalador" (-1978335159, -1978335226) y "desinstalacion cancelada" (1602); los dos arrancan con Windows. Epic Online Services se
 # desinstala junto con el launcher, asi que tambien se salta si el launcher esta abierto.
 $appsSiAbiertas = @{
     'Microsoft.VisualStudioCode'   = 'Code'
-    'EpicGames.EpicGamesLauncher'  = 'EpicGamesLauncher'
     'EpicGames.EpicOnlineServices' = 'EpicGamesLauncher'
     'ShareX.ShareX'                = 'ShareX'
 }
