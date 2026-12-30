@@ -516,9 +516,62 @@ Describe 'Select-InstantaneasPorLimite (paso 15)' {
         $eventos = @((Nuevo-Evento 33 'C:'), (Nuevo-Evento 33 'D:'), (Nuevo-Evento 25 'C:'))
         Select-InstantaneasPorLimite $eventos 'C:' | Should Be 1
     }
+    It 'con los Id 25 y 36 cuenta las veces que Windows anulo todas (caso del 29/12/2026)' {
+        $eventos = @((Nuevo-Evento 33 'C:'), (Nuevo-Evento 36 'C:'), (Nuevo-Evento 25 'C:'), (Nuevo-Evento 36 'D:'))
+        Select-InstantaneasPorLimite $eventos 'C:' @(25, 36) | Should Be 2
+    }
     It 'devuelve 0 sin eventos o si un evento no trae la unidad' {
         Select-InstantaneasPorLimite @() 'C:' | Should Be 0
         Select-InstantaneasPorLimite @([pscustomobject]@{ Id = 33; Properties = @() }) 'C:' | Should Be 0
+    }
+}
+
+Describe 'Format-ErrorAlmacenamiento' {
+    It 'quita el Activity ID y los saltos de linea (caso del 29/12/2026)' {
+        $m = "Another volume optimization operation is currently in progress on the volume.`r`nActivity ID: {00000000-1111-2222-3333-444444444444}`r`n"
+        Format-ErrorAlmacenamiento $m | Should Be 'Another volume optimization operation is currently in progress on the volume.'
+    }
+}
+
+Describe 'ConvertFrom-InformeChkdsk (paso 17)' {
+    $a = [string][char]0xE1
+    $inicio = @("Chkdsk se ejecut$([char]0xF3) en modo scan en una instant$($a)nea de volumen.", '', 'Comprobando el sistema de archivos en C:', '',
+        '  1646 registros de analisis procesados.')
+    It 'reconoce que se borro la instantanea y deja solo el final (caso del 29/12/2026)' {
+        $informe = ($inicio + @('Error de lectura con el estado0xc000000e en el desplazamiento 0x1870c2b000 para 0x1000 bytes.', '',
+            "Se elimin$([char]0xF3) la instant$($a)nea. CHKDSK no puede continuar.")) -join "`r`n"
+        $r = ConvertFrom-InformeChkdsk $informe
+        $r.SinInstantanea | Should Be $true
+        $r.Lineas.Count | Should Be 2
+        $r.Lineas[0] | Should Match '^Error de lectura'
+    }
+    It 'otro error no se confunde con la instantanea que nombra la primera linea' {
+        $r = ConvertFrom-InformeChkdsk (($inicio + @('Etapa 2', 'Etapa 3', 'No hay espacio suficiente.')) -join "`n")
+        $r.SinInstantanea | Should Be $false
+        $r.Lineas[-1] | Should Be 'No hay espacio suficiente.'
+    }
+}
+
+Describe 'Wait-OptimizacionWindows (pasos 10, 14 y 17)' {
+    Mock Start-Sleep { }
+    It 'sin optimizacion en marcha no espera' {
+        Mock Test-OptimizacionWindows { $false }
+        Wait-OptimizacionWindows 900 | Should Be 0
+        Assert-MockCalled Start-Sleep -Scope It -Times 0 -Exactly
+    }
+    It 'espera hasta que termina' {
+        $script:consultas = 0
+        Mock Test-OptimizacionWindows { $script:consultas++; $script:consultas -le 3 }
+        Wait-OptimizacionWindows 900 | Should Be 30
+    }
+    It 'si no termina, sigue al llegar al maximo' {
+        Mock Test-OptimizacionWindows { $true }
+        Wait-OptimizacionWindows 60 | Should Be 60
+        Assert-MockCalled Start-Sleep -Scope It -Times 6 -Exactly
+    }
+    It 'si ya se gasto toda la espera, no espera mas' {
+        Mock Test-OptimizacionWindows { $true }
+        Wait-OptimizacionWindows 0 | Should Be 0
     }
 }
 

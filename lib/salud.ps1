@@ -32,18 +32,43 @@ function Get-EventosSistema($filtro, $dias, $registro = 'System') {
 # si los puntos pasan de su limite de espacio, borra la instantanea mas vieja. Caso real del 28/11/2026: al
 # crear el punto del paso 10 borro una, y los puntos bajaron de 8,95 a 6,44 GB sin que el paso 15 borrara
 # nada. Devuelve la cantidad, o $null si no se pudo leer el registro.
-function Get-InstantaneasPorLimite($desde, $unidad = 'C:') {
+# Con $ids 25 y 36 cuenta las veces que Windows anulo TODAS las instantaneas porque su espacio no pudo crecer
+# (25: no crecio a tiempo; 36: llego al limite). Caso real del 29/12/2026: un 36 se llevo el punto del paso 10.
+function Get-InstantaneasPorLimite($desde, $unidad = 'C:', $ids = 33) {
     $dias = [math]::Max([double]0.001, ((Get-Date) - $desde).TotalDays)
-    $eventos = Get-EventosSistema @{ ProviderName = 'volsnap'; Id = 33 } $dias
+    $eventos = Get-EventosSistema @{ ProviderName = 'volsnap'; Id = $ids } $dias
     if ($null -eq $eventos) { return $null }
-    return Select-InstantaneasPorLimite $eventos $unidad
+    return Select-InstantaneasPorLimite $eventos $unidad $ids
 }
 
 # La unidad va en la segunda propiedad del evento ("C:"); la primera es el dispositivo de la instantanea
-function Select-InstantaneasPorLimite($eventos, $unidad) {
+function Select-InstantaneasPorLimite($eventos, $unidad, $ids = 33) {
     return @($eventos | Where-Object {
-        $_.Id -eq 33 -and @($_.Properties).Count -ge 2 -and "$($_.Properties[1].Value)" -eq $unidad
+        $_.Id -in $ids -and @($_.Properties).Count -ge 2 -and "$($_.Properties[1].Value)" -eq $unidad
     }).Count
+}
+
+# Error de Repair-Volume u Optimize-Volume en una sola linea y sin el "Activity ID: {...}" que agrega Windows
+# (no le sirve al usuario y partia la linea del resumen, 29/12/2026)
+function Format-ErrorAlmacenamiento($mensaje) {
+    return ("$mensaje" -replace '(?i)Activity ID:\s*\{[^}]*\}', '' -replace '\s+', ' ').Trim()
+}
+
+# Por que no termino la revision de C:, leido del informe que deja en el registro (Chkdsk, evento 26226): las
+# lineas desde el primer codigo de error (0xc000000e) o, si no hay, las 3 ultimas. SinInstantanea = Windows borro
+# la instantanea sobre la que trabajaba (29/12/2026): no es un problema del disco. No se mira en todo el informe,
+# porque su primera linea siempre nombra la instantanea. Solo ASCII: "." en lugar de la letra con tilde.
+function ConvertFrom-InformeChkdsk($informe) {
+    $lineas = @("$informe" -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $desde = [math]::Max(0, $lineas.Count - 3)
+    for ($i = 0; $i -lt $lineas.Count; $i++) {
+        if ($lineas[$i] -match '0x[0-9a-f]{8}') { $desde = $i; break }
+    }
+    $final = @($lineas | Select-Object -Skip $desde -First 5)
+    [pscustomobject]@{
+        Lineas         = $final
+        SinInstantanea = [bool]($final -match 'instant.nea|snapshot|shadow copy')
+    }
 }
 
 # Pantallazos azules y apagados sin cerrar bien de los ultimos $dias dias:
@@ -381,15 +406,27 @@ function Get-SaludEquipo($discoC, $esAdmin, $wu = $null) {
 
     $winre = $null
     $sistemaArchivos = $null
+    $revisionSinInstantanea = $false
     if ($esAdmin) {
         $winre = Get-EstadoWinRE ((& reagentc.exe /info 2>$null) -join "`n")
         # Revision en linea del sistema de archivos (como chkdsk /scan): no pide reiniciar ni desconecta C:,
         # pero NTFS corrige en el momento lo que puede (eventos 130 de Ntfs); lo que necesita C: libre
         # queda anotado para chkdsk /spotfix
         Log "  revisando el sistema de archivos de C: (en linea, sin reiniciar; puede tardar unos minutos)..."
+        $inicioRevision = Get-Date
         $r = Repair-Volume -DriveLetter C -Scan -ErrorAction SilentlyContinue -ErrorVariable errVolumen
         $sistemaArchivos = if ($errVolumen) { $null } else { "$r" }
         Log "  sistema de archivos: $(if ($sistemaArchivos) { $sistemaArchivos } else { 'no se pudo revisar' })" DarkGray
+        # El motivo: el resumen remite al log, y el 29/12/2026 el log tampoco lo decia
+        if ($errVolumen) {
+            Log "    error: $(Format-ErrorAlmacenamiento $errVolumen[0].Exception.Message)" DarkYellow
+            $informe = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Chkdsk'; Id = 26226; StartTime = $inicioRevision } -MaxEvents 1 -ErrorAction SilentlyContinue
+            if ($informe) {
+                $motivoRevision = ConvertFrom-InformeChkdsk $informe.Message
+                $revisionSinInstantanea = $motivoRevision.SinInstantanea
+                foreach ($l in $motivoRevision.Lineas) { Log "    $l" DarkYellow }
+            }
+        }
         # Si quedo algo pendiente, el detalle (que carpeta, que tipo de error) esta en el informe que
         # deja la revision en el registro Application (Chkdsk, evento 26226): al log las lineas de problemas
         if ($sistemaArchivos -and $sistemaArchivos -ne 'NoErrorsFound') {
@@ -476,6 +513,7 @@ function Get-SaludEquipo($discoC, $esAdmin, $wu = $null) {
         Fiabilidad        = if ($esAdmin) { $discoC | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue } else { $null }
         OtrosDiscos       = Get-OtrosDiscos $discoC $esAdmin
         SistemaArchivos   = $sistemaArchivos
+        RevisionSinInstantanea = $revisionSinInstantanea
         WinRE             = $winre
         Version           = $version
         WindowsUpdate     = $wu

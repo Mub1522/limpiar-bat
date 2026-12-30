@@ -221,6 +221,47 @@ Describe 'Write-Lista' {
     }
 }
 
+Describe 'Get-NotaPuntosLimite con todas las instantaneas anuladas' {
+    It 'no dice "1 punto viejo" ni "los puntos siguen" (caso del 29/12/2026)' {
+        $nota = Get-NotaPuntosLimite @{ InstantaneasAnuladas = 1; InstantaneasPorLimite = 3; PuntosQuitadosPorWindows = 1 }
+        $nota | Should Match '^Windows borro todos los puntos'
+        $nota.Length | Should BeLessThan 67
+    }
+}
+
+Describe 'Get-EstadoPunto' {
+    It 'con un punto: OK' {
+        (Get-EstadoPunto @{ InstantaneasAnuladas = 1; HuboPuntos = $true } (Get-Date)).Nivel | Should Be 'OK'
+    }
+    It 'si Windows los borro, no manda a activar la Proteccion del sistema (caso del 29/12/2026)' {
+        $r = Get-EstadoPunto @{ InstantaneasAnuladas = 1; HuboPuntos = $true } $null
+        $r.Nivel | Should Be 'AVISO'
+        $r.Texto | Should Match 'se lleno su espacio'
+        $r.Texto | Should Not Match 'Proteccion'
+        (Get-EstadoPunto @{ InstantaneasAnuladas = 0; HuboPuntos = $true } $null).Texto | Should Match 'Windows los borro'
+    }
+    It 'si nunca hubo: revisar la Proteccion del sistema' {
+        (Get-EstadoPunto @{ InstantaneasAnuladas = 0; HuboPuntos = $false } $null).Texto | Should Match 'Proteccion del sistema'
+    }
+}
+
+Describe 'Get-EstadoTrim' {
+    It 'si el disco ya se estaba optimizando solo informa, en ingles o en espanol (caso del 29/12/2026)' {
+        $o = [string][char]0xF3
+        foreach ($m in 'Another volume optimization operation is currently in progress on the volume.', "Hay otra operaci$($o)n de optimizaci$($o)n de volumen en curso.") {
+            $r = Get-EstadoTrim $m
+            $r.Nivel | Should Be 'INFO'
+            $r.Texto | Should Match 'Windows ya estaba optimizando'
+        }
+    }
+    It 'reparacion pendiente (0x89000015) u otro motivo: AVISO' {
+        (Get-EstadoTrim 'El bit de integridad esta establecido en este volumen. (0x89000015)').Texto | Should Match 'Reparar el disco'
+        $r = Get-EstadoTrim 'otro motivo'
+        $r.Nivel | Should Be 'AVISO'
+        $r.Texto | Should Be 'no se pudo hacer: otro motivo'
+    }
+}
+
 Describe 'Get-EstadoDisco' {
     It 'sano y sin contadores: OK con el estado' {
         $r = Get-EstadoDisco ([pscustomobject]@{ HealthStatus = 'Healthy' }) $null

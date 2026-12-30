@@ -224,6 +224,8 @@ function Get-TextoPuntos($d) {
 # menos de 100 MB: se perdio un punto de restauracion viejo y el usuario tiene que saber que no fue la limpieza.
 function Get-NotaPuntosLimite($d) {
     # Corto para que entre en el recuadro de la consola (Out-Resumen no parte las lineas)
+    # Si las anulo todas, eso es lo importante: "1 punto viejo" o "los puntos siguen" seria falso (29/12/2026)
+    if ($d.InstantaneasAnuladas -gt 0) { return 'Windows borro todos los puntos que habia: se lleno su espacio' }
     if ($d.InstantaneasPorLimite -gt 0) {
         if ($d.PuntosQuitadosPorWindows -gt 0) {
             return 'Windows borro {0} punto(s) viejo(s) por su limite de espacio' -f $d.PuntosQuitadosPorWindows
@@ -238,6 +240,41 @@ function Get-NotaPuntosLimite($d) {
         return 'Windows quito {0} punto(s) viejo(s) por su cuenta (no la limpieza)' -f $d.PuntosQuitadosPorWindows
     }
     return $null
+}
+
+# Linea "Punto de restauracion": Nivel y Texto. Sin ninguno, solo se sugiere revisar la Proteccion del sistema si
+# tampoco los hubo durante la limpieza: el 29/12/2026 decia "activala" y estaba activa; Windows habia borrado el
+# punto recien creado.
+function Get-EstadoPunto($d, $ultimoPunto) {
+    $nivel, $texto = if ($ultimoPunto) {
+        'OK', ('el mas reciente {0} ({1:dd/MM})' -f (Format-Hace $ultimoPunto), $ultimoPunto)
+    } elseif ($d.InstantaneasAnuladas -gt 0) {
+        'AVISO', "no queda ninguno: Windows los borro durante la limpieza porque se lleno su espacio (README, 'Espacio de los puntos de restauracion')"
+    } elseif ($d.HuboPuntos) {
+        'AVISO', 'no queda ninguno: Windows los borro durante la limpieza (ver log, paso 15)'
+    } else {
+        'AVISO', 'no hay ninguno: revisa que la Proteccion del sistema este activada en C:'
+    }
+    [pscustomobject]@{ Nivel = $nivel; Texto = $texto }
+}
+
+# Si el TRIM fallo porque el disco ya se estaba optimizando (el mensaje puede llegar en ingles aunque Windows
+# este en espanol, como el 29/12/2026)
+function Test-TrimOcupado($motivo) {
+    return "$motivo" -match 'optimization operation is currently in progress|operaci.n de optimizaci.n.*en (curso|progreso)'
+}
+
+# Linea "TRIM del SSD" si fallo: Nivel y Texto. Ocupado es INFO: es pasajero y se repite en la proxima limpieza.
+function Get-EstadoTrim($motivo) {
+    $nivel, $texto = if (Test-TrimOcupado $motivo) {
+        'INFO', 'no se hizo: Windows ya estaba optimizando el disco; se hara en la proxima limpieza'
+    } elseif ($motivo -match '0x89000015') {
+        # C: esta marcado para revisar y Windows no optimiza hasta que se repare
+        'AVISO', "no se pudo hacer: C: tiene una reparacion pendiente; vuelve a funcionar al reparar el disco (README, 'Reparar el disco')"
+    } else {
+        'AVISO', "no se pudo hacer: $motivo"
+    }
+    [pscustomobject]@{ Nivel = $nivel; Texto = $texto }
 }
 
 # Resultado de SFC (paso 10) para el resumen: Nivel y Texto, o $null si no se hizo la reparacion.
@@ -474,6 +511,9 @@ function Show-Resumen($d) {
 
     # Revision en linea del sistema de archivos (Repair-Volume -Scan, solo administrador)
     if (-not $d.EsAdmin) { Write-Estado 'NA' 'Sistema de archivos' 'solo se revisa como administrador' }
+    elseif (-not $salud.SistemaArchivos -and $salud.RevisionSinInstantanea) {
+        Write-Estado 'NA' 'Sistema de archivos' 'la revision no termino: Windows borro la instantanea que usaba (no es un fallo del disco); se repite en la proxima limpieza'
+    }
     elseif (-not $salud.SistemaArchivos) { Write-Estado 'NA' 'Sistema de archivos' 'no se pudo revisar (ver log)' }
     elseif ($salud.SistemaArchivos -eq 'NoErrorsFound') { Write-Estado 'OK' 'Sistema de archivos' 'sin errores' }
     elseif ($salud.SistemaArchivos -match 'SpotFix') {
@@ -486,10 +526,8 @@ function Show-Resumen($d) {
     else { Write-Estado 'AVISO' 'Sistema de archivos' "errores ($($salud.SistemaArchivos)): se reparan a mano con 'chkdsk C: /f' y reiniciando (pasos en el log y en el README, 'Reparar el disco')" }
     # Solo si fallo: sin TRIM el SSD se va volviendo mas lento al escribir (ver log, paso 14)
     if ($d.TrimError) {
-        $textoTrim = "no se pudo hacer: $($d.TrimError)"
-        # 0x89000015: C: esta marcado para revisar y Windows no optimiza hasta que se repare
-        if ($d.TrimError -match '0x89000015') { $textoTrim = "no se pudo hacer: C: tiene una reparacion pendiente; vuelve a funcionar al reparar el disco (README, 'Reparar el disco')" }
-        Write-Estado 'AVISO' 'TRIM del SSD' $textoTrim
+        $estadoTrim = Get-EstadoTrim $d.TrimError
+        Write-Estado $estadoTrim.Nivel 'TRIM del SSD' $estadoTrim.Texto
     }
 
     # Poco espacio: con menos del 15 % libre Windows y las actualizaciones empiezan a tener problemas
@@ -632,8 +670,8 @@ function Show-Resumen($d) {
     else { Write-Estado 'INFO' 'Respaldo de archivos' 'Documentos y Escritorio sin OneDrive ni Historial de archivos' }
 
     if ($d.EsAdmin) {
-        if ($r.UltimoPunto) { Write-Estado 'OK' 'Punto de restauracion' ('el mas reciente {0} ({1:dd/MM})' -f (Format-Hace $r.UltimoPunto), $r.UltimoPunto) }
-        else { Write-Estado 'AVISO' 'Punto de restauracion' 'no hay ninguno: activa la Proteccion del sistema en C:' }
+        $estadoPunto = Get-EstadoPunto $d $r.UltimoPunto
+        Write-Estado $estadoPunto.Nivel 'Punto de restauracion' $estadoPunto.Texto
     }
 
     if ($salud.UltimoArranque) {

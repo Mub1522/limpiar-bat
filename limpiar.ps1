@@ -235,6 +235,34 @@ function ConvertFrom-SalidaTrim($mensajes) {
     }
 }
 
+# Si Windows esta corriendo ahora su optimizacion automatica de discos (tarea programada de mantenimiento)
+function Test-OptimizacionWindows {
+    $tarea = Get-ScheduledTask -TaskName ScheduledDefrag -ErrorAction SilentlyContinue
+    return [bool]($tarea | Where-Object { "$($_.State)" -eq 'Running' })
+}
+
+# Espera a que termine la optimizacion automatica de Windows, como mucho $maximo segundos, y devuelve los que
+# espero. Solo espera: nunca la detiene. Caso real del 29/12/2026: arranco a mitad de la limpieza, el TRIM del
+# paso 14 fallo ("another volume optimization operation is currently in progress"), se perdio la instantanea que
+# usaba la revision de C: del paso 17 y Windows anulo el punto de restauracion recien creado.
+# Se llama ANTES de Start-Paso: asi la espera cuenta en el paso anterior y no en el 14 o el 17, que
+# Get-PasosLentos compara con el historial.
+function Wait-OptimizacionWindows($maximo) {
+    if ($maximo -le 0 -or -not (Test-OptimizacionWindows)) { return 0 }
+    Log ("  Windows esta optimizando el disco (tarea automatica): se espera a que termine, {0:N0} min como mucho..." -f ($maximo / 60))
+    $esperados = 0
+    while ($esperados -lt $maximo) {
+        Start-Sleep -Seconds 10
+        $esperados += 10
+        if (-not (Test-OptimizacionWindows)) {
+            Log ("  la optimizacion de Windows termino ({0:N0} s de espera)" -f $esperados) DarkGray
+            return $esperados
+        }
+    }
+    Log "  la optimizacion de Windows no termino a tiempo: la limpieza sigue" DarkYellow
+    return $esperados
+}
+
 # Indica si un programa de inicio esta habilitado (el Administrador de tareas
 # guarda los deshabilitados en StartupApproved con el primer byte impar)
 function Test-InicioHabilitado($cmd) {
@@ -901,6 +929,8 @@ $diasVolcados = 7      # paso 7: si hubo un pantallazo azul en estos dias, se co
 $diasRestosActualizacion = 10  # paso 9: restos de una actualizacion grande solo se ofrecen borrar pasado este tiempo
 $diasPapelera = 30     # paso 1: de la papelera solo se ofrece borrar lo que lleva ahi mas de este tiempo
 $diasNodeModules = 90  # paso 6: se informan los node_modules de proyectos sin cambios en este tiempo (no se borran)
+$minutosEsperaOptimizacion = 15  # pasos 10, 14 y 17: espera maxima, en total, si Windows esta optimizando el disco
+$esperaRestante = 60 * $minutosEsperaOptimizacion   # segundos que quedan de esa espera
 
 $navegadores = @(
     @{ Nombre = 'Chrome';  Proceso = 'chrome';  Datos = "$env:LOCALAPPDATA\Google\Chrome\User Data" },
@@ -1466,6 +1496,8 @@ if ($hacerDism) {
 }
 
 # --- Paso 10 (opcional): revisar y reparar archivos de Windows ---
+# Si Windows esta optimizando el disco, el punto de restauracion nuevo podria no sobrevivir
+if ($hacerReparacion) { $esperaRestante -= Wait-OptimizacionWindows $esperaRestante }
 Start-Paso 10 "Paso 10 (opcional): reparacion del sistema"
 if ($hacerReparacion) {
     # Punto de restauracion por si algo sale mal
@@ -1667,6 +1699,7 @@ if ($hacerCompactar) {
 }
 
 # --- Paso 14: TRIM del SSD (despues de compactar, para que el SSD sepa lo que se libero) ---
+$esperaRestante -= Wait-OptimizacionWindows $esperaRestante   # con ella en marcha, Windows rechaza el TRIM
 Start-Paso 14 "Paso 14: optimizacion (TRIM) del SSD"
 $discoC = Get-PhysicalDisk | Where-Object DeviceId -eq (Get-Partition -DriveLetter C).DiskNumber
 if ($discoC.MediaType -eq 'SSD') {
@@ -1678,8 +1711,9 @@ if ($discoC.MediaType -eq 'SSD') {
         # Caso real del 25/11/2026: "El bit de integridad esta establecido en este volumen" (0x89000015),
         # porque C: tenia una reparacion pendiente que chkdsk no podia hacer
         $evTrim = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Microsoft-Windows-Defrag'; Id = 264; StartTime = $inicioTrim.AddSeconds(-5) } -MaxEvents 1 -ErrorAction SilentlyContinue
-        $trimError = if ($evTrim) { ($evTrim.Message -split ' (?:debido a|due to): ', 2)[-1].Trim() } else { "$($errTrim[0].Exception.Message)".Trim() }
+        $trimError = if ($evTrim) { ($evTrim.Message -split ' (?:debido a|due to): ', 2)[-1].Trim() } else { Format-ErrorAlmacenamiento $errTrim[0].Exception.Message }
         Log "  el TRIM no se pudo hacer: $trimError" DarkYellow
+        if (Test-TrimOcupado $trimError) { Log "  (Windows ya estaba optimizando el disco: se hara en la proxima limpieza)" DarkYellow }
     } else {
         Log "  TRIM terminado" Green
     }
@@ -1835,6 +1869,7 @@ if ($seActualizo) {
 # --- Paso 17: revision de salud del equipo (solo lectura: no cambia nada) ---
 # Windows Update, sistema de archivos, errores de hardware, seguridad y respaldo. El resultado va al
 # resumen; el detalle (titulos de actualizaciones, etc.) queda aqui en el log.
+$esperaRestante -= Wait-OptimizacionWindows $esperaRestante   # puede cortar la revision del sistema de archivos
 Start-Paso 17 "Paso 17: revision de salud del equipo (solo lectura)"
 $discoSistema = Get-PhysicalDisk | Where-Object DeviceId -eq (Get-Partition -DriveLetter C).DiskNumber
 # Windows Update ya se consulto en segundo plano (se empezo despues del paso 10); si fallo, se repite aqui
@@ -1863,6 +1898,11 @@ foreach ($p in $pasosLargos) {
 $puntosFin = Get-EspacioPuntos
 if ($null -ne $puntosInicio -and $null -ne $puntosFin) {
     Log ("Puntos de restauracion: {0} -> {1}" -f (Format-Tamano $puntosInicio), (Format-Tamano $puntosFin)) DarkGray
+}
+# Windows puede anular todas las instantaneas despues del paso 15 (29/12/2026: en el 16), asi que se mira al final
+$instantaneasAnuladas = Get-InstantaneasPorLimite $inicioLimpieza 'C:' @(25, 36)
+if ($instantaneasAnuladas -gt 0) {
+    Log "Windows anulo todas las instantaneas de C: durante la limpieza, porque su espacio no pudo crecer (evento volsnap 25 o 36)" DarkYellow
 }
 
 Log "=== Limpieza completada ===" Cyan
@@ -1908,6 +1948,8 @@ Show-Resumen @{
     PuntosFin        = $puntosFin
     InstantaneasPorLimite = $instantaneasPorLimite
     PuntosQuitadosPorWindows = $puntosQuitadosPorWindows.Count
+    InstantaneasAnuladas = $instantaneasAnuladas
+    HuboPuntos       = ($listaPuntosInicio.Count + $puntos.Count) -gt 0   # al empezar o en el paso 15
     HizoReparacion   = $hacerReparacion
     ResultadoSfc     = $resultadoSfc
     PasosLargos      = $pasosLargos

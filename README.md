@@ -135,7 +135,7 @@ Se responde con `S`/`si` o `N`/`no` (mayusculas o minusculas). **Enter sin escri
 
 ### Mantenimiento
 
-10. **Reparacion del sistema** (si respondiste S): punto de restauracion, DISM RestoreHealth y SFC. El resultado de SFC (sin problemas, reparo archivos, no pudo repararlos o no termino) va al log y al resumen
+10. **Reparacion del sistema** (si respondiste S): punto de restauracion, DISM RestoreHealth y SFC. El resultado de SFC (sin problemas, reparo archivos, no pudo repararlos o no termino) va al log y al resumen. Si Windows esta optimizando el disco en ese momento (su tarea automatica), antes espera a que termine; lo mismo en los pasos 14 y 17, con un maximo de 15 minutos entre los tres
 11. **Limpieza de Docker** (solo si Docker Desktop esta abierto):
     - Siempre, sin riesgo: contenedores detenidos, imagenes huerfanas, cache de compilacion y redes sin usar (`docker container/image/builder/network prune`).
     - Si respondiste S: las imagenes sin usar que se listaron en la pregunta (solo esas, por nombre).
@@ -150,8 +150,8 @@ Se responde con `S`/`si` o `N`/`no` (mayusculas o minusculas). **Enter sin escri
     - En el log queda cada paquete con su version anterior y la nueva, y los errores de `apt`.
     - Si un repositorio no responde (sin internet, servidor caido), `apt` sigue con su lista vieja: sus paquetes quedan sin revisar. El log y el resumen dicen cual fue (`ppa:dueno/nombre` o el servidor) y se reintenta en la proxima ejecucion.
 13. **Compactar discos virtuales de Docker y WSL** (si respondiste S): libera los bloques sin uso (`fstrim`) dentro de Ubuntu y dentro de los datos de Docker, apaga Docker y WSL (espera hasta 30 s a que no quede ninguna distro en marcha), compacta cada `.vhdx` y vuelve a abrir Docker Desktop si estaba abierto. Si algo vuelve a encender WSL antes de un disco, lo apaga de nuevo; si un disco da "en uso", apaga WSL y lo reintenta una vez, y el log dice que distros estaban en marcha. No borra nada de adentro, solo achica el archivo. Lo liberado se mide por cuanto achico cada `.vhdx` (no por el espacio libre de C:, que se mezclaria con el archivo de intercambio de WSL que Windows borra al apagarlo). Para recuperar lo que borro Docker, Docker Desktop tiene que estar abierto al empezar (sus datos solo se pueden liberar con Docker en marcha)
-14. **TRIM del SSD** (despues de compactar). Si falla, el log dice por que y el resumen lo avisa (por ejemplo, Windows no lo hace mientras C: tenga una reparacion pendiente)
-15. **Puntos de restauracion**: si hay mas de 2, borra los mas viejos. Tambien anota en el log cuantos habia al empezar la limpieza y si Windows quito alguno por su cuenta mientras tanto: al crear un punto nuevo, si los puntos pasan de su limite de espacio, Windows borra el mas viejo (evento `volsnap` 33), y a veces quita uno viejo sin dejar ese evento. Tambien puede borrar una instantanea que no es un punto de restauracion (por ejemplo, mientras el paso 13 compacta un disco virtual): el log y el resumen lo dicen asi, y que los puntos siguen
+14. **TRIM del SSD** (despues de compactar). Si falla, el log dice por que y el resumen lo avisa (por ejemplo, Windows no lo hace mientras C: tenga una reparacion pendiente). Si Windows ya esta optimizando el disco, espera a que termine; si aun asi no se puede, se hace en la proxima limpieza
+15. **Puntos de restauracion**: si hay mas de 2, borra los mas viejos. Tambien anota en el log cuantos habia al empezar la limpieza y si Windows quito alguno por su cuenta mientras tanto: al crear un punto nuevo, si los puntos pasan de su limite de espacio, Windows borra el mas viejo (evento `volsnap` 33), y a veces quita uno viejo sin dejar ese evento. Tambien puede borrar una instantanea que no es un punto de restauracion (por ejemplo, mientras el paso 13 compacta un disco virtual): el log y el resumen lo dicen asi, y que los puntos siguen. Si el espacio de los puntos se llena del todo, Windows puede borrarlos **todos**, incluido el que acaba de crear el paso 10: el resumen lo avisa (ver "Espacio de los puntos de restauracion")
 16. **Aplicaciones desactualizadas (winget)**: siempre las lista; si respondiste S las actualiza una por una. La lista se consulta en segundo plano desde el inicio de la limpieza (tarda 10-30 s esperando a internet), asi que al llegar a este paso ya suele estar lista; si esa consulta fallo, se repite aqui. Se saltan las que se actualizan solas: *App Installer* (actualizarlo cierra el propio winget; lo actualiza la Microsoft Store), *Microsoft Edge* (winget no puede actualizarlo; lo hace Edge Update) *Spotify* (su instalador no funciona como administrador; se actualiza sola) y *Epic Games Launcher* (trae su propio actualizador, y winget compara mal su version). Tambien se saltan *VS Code*, *Epic Online Services* (si el launcher de Epic esta abierto) y *ShareX* si estan abiertos: su instalador falla o se cancela y el script nunca cierra una app (puede haber trabajo sin guardar). Salen en el resumen como "Se actualizan solas", con el como o el motivo (por ejemplo, "desde la Microsoft Store"). Si una actualizacion falla, el resumen dice por que en palabras (la app estaba abierta, se cancelo, no hay espacio, sin internet...) y el texto original de winget queda en el log. Las que winget nunca va a poder actualizar salen aparte, en "Winget no las puede actualizar", y no como error: una version nueva que no aplica al equipo (suele ser una version de pago, como WinZip 28 -> 29), una app que winget instala pero sigue listando porque no compara bien sus versiones (como Google Play Games), o una instalada solo para tu usuario (winget no la actualiza como administrador; el resumen da el comando `winget upgrade --id ...` para hacerlo desde una terminal normal). Si winget dice que la version nueva se aplica al volver a abrir la app (por ejemplo, ChatGPT), cuenta como actualizada, con la nota "se termina de actualizar al volver a abrirla"
 
 ### Revision
@@ -171,8 +171,8 @@ Se muestra en pantalla antes de cerrar, queda en el log y se envia por correo. E
 - **Salud del equipo** (hardware):
   - Disco: estado, vida usada, temperatura y horas de uso del SSD. Aviso si la vida usada llega al 80 %, la temperatura a 80 C (un SSD NVMe trabaja normalmente a 60-75 C con carga, y se mide justo despues del TRIM) o si hay errores de lectura que el disco no pudo corregir (la senal mas clara de que esta fallando)
   - Otros discos (solo si el equipo tiene mas de uno): la misma linea para cada disco interno (USB, tarjetas y discos virtuales no cuentan), con sus letras, y el espacio libre de cada unidad. Poco espacio (menos del 10 %) sale como informacion, no como aviso: un disco de datos lleno no afecta a Windows. Aviso si Windows marco la unidad para revisar (se repara con `chkdsk D: /f`, cambiando la letra, sin reiniciar). El script no limpia ni repara nada en esos discos: la limpieza, el TRIM y la revision del sistema de archivos son solo de C:. Con dos o mas discos, la linea del disco del sistema pasa a decir "Disco C:"
-  - Sistema de archivos: resultado de la revision del paso 17. Si Windows ya corrigio los errores en linea, sale OK. Si queda un error menor (por ejemplo, una entrada de indice de una carpeta), sale como informacion. Si necesita una revision completa, sale como aviso. En los dos casos se repara a mano: el log deja los pasos y estan en "Reparar el disco" (Recomendaciones de uso)
-  - TRIM del SSD: solo aparece si el TRIM del paso 14 fallo, como aviso y con el motivo. Si es por una reparacion pendiente del disco, vuelve a funcionar al repararlo ("Reparar el disco")
+  - Sistema de archivos: resultado de la revision del paso 17. Si Windows ya corrigio los errores en linea, sale OK. Si queda un error menor (por ejemplo, una entrada de indice de una carpeta), sale como informacion. Si necesita una revision completa, sale como aviso. En los dos casos se repara a mano: el log deja los pasos y estan en "Reparar el disco" (Recomendaciones de uso). Si la revision no pudo terminar, el log dice por que; si fue porque Windows borro la instantanea que usaba, el resumen lo dice y no es un fallo del disco
+  - TRIM del SSD: solo aparece si el TRIM del paso 14 fallo, como aviso y con el motivo. Si es por una reparacion pendiente del disco, vuelve a funcionar al repararlo ("Reparar el disco"). Si es porque Windows ya estaba optimizando el disco, sale como informacion: se hace en la proxima limpieza
   - Espacio en C: GB libres y porcentaje (aviso por debajo del 15 %, cuando Windows y sus actualizaciones empiezan a tener problemas)
   - Bateria (solo portatiles): capacidad actual frente a la original y ciclos (aviso por debajo del 80 %)
   - Hardware (30 dias): errores de memoria RAM, CPU o disco que registra Windows (WHEA). Aviso si hay alguno grave o 10 o mas corregidos (unos pocos corregidos son normales)
@@ -187,7 +187,7 @@ Se muestra en pantalla antes de cerrar, queda en el log y se envia por correo. E
   - Antivirus (Defender): aviso si la proteccion en tiempo real esta desactivada o sus firmas tienen mas de 7 dias. Si otro antivirus esta a cargo, aparece como no disponible
   - Seguridad: aviso si estan apagados el firewall (en alguna red), el control de cuentas (UAC) o el Arranque seguro. Tambien dice si C: esta cifrado con BitLocker (solo informa)
   - Respaldo de archivos: si Documentos y Escritorio estan en OneDrive (y OneDrive abierto) o si el Historial de archivos esta configurado. Si no, solo se informa (`[ i  ]`): no cuenta como aviso, porque puedes respaldar de otra forma
-  - Punto de restauracion: el mas reciente; aviso si no hay ninguno
+  - Punto de restauracion: el mas reciente; aviso si no hay ninguno, y dice si fue porque Windows los borro durante la limpieza ("Espacio de los puntos de restauracion") o porque nunca hubo (revisar la Proteccion del sistema)
   - Ultimo reinicio: aviso si pasaron mas de 14 dias. Con el Inicio rapido de Windows, Apagar no cuenta: solo Reiniciar
   - Recuperacion (WinRE): si el entorno de reparacion de Windows esta activo
   - Reinicio pendiente: si Windows espera un reinicio para terminar actualizaciones
@@ -232,6 +232,7 @@ $diasVolcados = 7      # paso 7: si hubo un pantallazo azul en estos dias, se co
 $diasRestosActualizacion = 10  # paso 9: restos de una actualizacion grande solo se ofrecen borrar pasado este tiempo
 $diasPapelera = 30     # paso 1: de la papelera solo se ofrece borrar lo que lleva ahi mas de este tiempo
 $diasNodeModules = 90  # paso 6: se informan los node_modules de proyectos sin cambios en este tiempo (no se borran)
+$minutosEsperaOptimizacion = 15  # pasos 10, 14 y 17: espera maxima, en total, si Windows esta optimizando el disco
 ```
 
 Y el correo, en `correo.json` (ver arriba).
@@ -256,10 +257,20 @@ Si el resumen muestra "Sistema de archivos" con un error pendiente, o "TRIM del 
    4. `chkdsk C: /f` con la letra correcta. Al terminar, `exit` y **Continuar**.
 3. Para comprobarlo, en PowerShell como administrador: `Repair-Volume -DriveLetter C -Scan` tiene que decir `NoErrorsFound`. En la siguiente limpieza el TRIM vuelve a funcionar.
 
+### Espacio de los puntos de restauracion
+
+Windows guarda los puntos de restauracion en un espacio con limite (normalmente el 2 % del disco). Cuando se llena, borra los mas viejos y a veces todos. Si el resumen dice que Windows los borro durante la limpieza, se puede ampliar **a mano** (el script nunca cambia ese limite), en PowerShell como administrador:
+
+1. Ver el limite actual (linea "Espacio maximo"): `vssadmin list shadowstorage`
+2. Subirlo, por ejemplo al 5 % del disco: `vssadmin resize shadowstorage /for=C: /on=C: /maxsize=5%`
+3. Crear un punto nuevo: responde S a la reparacion en la siguiente limpieza, o `sysdm.cpl` > Proteccion del sistema > Crear.
+
+El limite puede volver a su valor anterior: si los puntos se borran de nuevo, repite el paso 1 para comprobarlo.
+
 ## Lo que no hace, a proposito
 
 - **Limpiar el registro**: no acelera nada medible y un error puede dejar programas o Windows sin arrancar. Microsoft no da soporte a sistemas danados por limpiadores de registro.
-- **Desfragmentar**: en un SSD no sirve y gasta su vida util; Windows ya hace TRIM (paso 14) y desfragmenta solo los discos mecanicos cuando hace falta.
+- **Desfragmentar**: en un SSD no sirve y gasta su vida util; Windows ya hace TRIM (paso 14) y tiene su propia tarea de optimizacion, que decide sola cuando hace falta algo mas.
 - **Desactivar servicios**: lo que se gana es minimo y puede romper cosas de forma silenciosa (actualizaciones, impresion, Bluetooth, seguridad), a veces semanas despues.
 - **"Liberar RAM"**: Windows usa la RAM libre como cache a proposito; vaciarla hace que todo cargue mas lento despues.
 - **Borrar `C:\Windows\Installer`**, la cache de miniaturas o instantaneas que no son puntos de restauracion: o es peligroso o libera muy poco.
@@ -302,6 +313,11 @@ Termina con codigo 1 si algo falla. Para que se ejecute solo antes de cada commi
 
 ## Historial de cambios
 
+- **2026-12-29** - Correcciones tras una limpieza en la que Windows se puso a optimizar el disco al mismo tiempo:
+  - Antes de crear el punto de restauracion (paso 10), del TRIM (paso 14) y de revisar el sistema de archivos (paso 17), el script espera a que termine la optimizacion automatica de Windows, 15 minutos como mucho en total (`$minutosEsperaOptimizacion`). Ese dia el TRIM fallo y la revision del disco se corto.
+  - Si Windows borra todos los puntos de restauracion durante la limpieza, el resumen lo dice. Antes decia "activa la Proteccion del sistema", y ya estaba activa. Nueva seccion "Espacio de los puntos de restauracion".
+  - Si la revision del sistema de archivos no termina, el log dice por que. Antes el resumen remitia al log y el log tampoco lo decia.
+  - "TRIM del SSD": si el disco ya se estaba optimizando, sale como informacion y en espanol, sin el texto en ingles ni el "Activity ID".
 - **2026-12-15** - Paso 16: Epic Games Launcher se salta siempre y sale en "Se actualizan solas", porque trae su propio actualizador. Winget ofrecia el instalador clasico (1.3.210.0) como si fuera mas nuevo que el launcher instalado (0.135.0), fallaba, y el resumen decia que habia que actualizarlo a mano.
 - **2026-12-09** - Resumen: si los puntos de restauracion bajaron, la nota del espacio dice "subio X menos de lo esperado (lo liberado mas lo que bajaron los puntos)". Antes decia "menos de lo liberado", y ese dia se contradecia con los numeros de arriba: 4,22 GB liberados y C: subio 5,0 GB.
 - **2026-12-07** - Resumen y asunto del correo: todos los tamanos pasan a GB desde 1000 MB. El resumen decia "Limpieza de Docker 2,008.64 MB" en lugar de "1.96 GB", y lo mismo podia pasar con la cache de apt, la limpieza anterior y el asunto del correo.
