@@ -54,7 +54,7 @@ Mientras corre, el paso 9 usa un perfil temporal del Liberador de espacio de Win
 ### Pasos
 
 1. **Descarga la carpeta** en una ubicacion fija (el acceso directo guarda la ruta completa: si despues la mueves, vuelve a crearlo):
-   - con git: `git clone https://github.com/Mub1522/limpiar.bat.git`
+   - con git: `git clone https://github.com/Mub1522/limpiar-bat.git`
    - o desde GitHub: *Code* > *Download ZIP* y descomprime.
 2. **Si la descargaste como ZIP, desbloquea los archivos.** Windows marca lo que viene de internet y puede mostrar el aviso de SmartScreen al abrir `limpiar.bat`. En PowerShell, dentro de la carpeta:
    ```powershell
@@ -276,8 +276,8 @@ Si el resumen muestra "Sistema de archivos" con un error pendiente, o "TRIM del 
 Para usar el script no hace falta nada de esta seccion. Para modificarlo, en un equipo nuevo:
 
 ```powershell
-git clone https://github.com/Mub1522/limpiar.bat.git
-cd limpiar.bat
+git clone https://github.com/Mub1522/limpiar-bat.git
+cd limpiar-bat
 git config core.hooksPath .githooks                        # una vez: verificar.ps1 corre antes de cada commit
 Install-Module PSScriptAnalyzer -Scope CurrentUser         # opcional
 ```
